@@ -1,0 +1,10 @@
+name = "api-cache-proxy"
+main = "src/index.ts"
+compatibility_date = "2026-08-01"
+
+[vars]
+DEFAULT_TTL = 900
+
+[[kv_namespaces]]
+binding = "API_CACHE"
+id = "96f308f4c4164c73a58ed12d889ba6a2"
