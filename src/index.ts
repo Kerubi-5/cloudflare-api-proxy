@@ -14,6 +14,8 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname.toLowerCase().replace(/\/$/, "");
     const ttl = Number(env.DEFAULT_TTL) || 900; // 15-minute default edge cache
+    const tickerPattern = /^[A-Za-z0-9._-]{1,16}$/;
+    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 
     const corsHeaders: Record<string, string> = {
       "Content-Type": "application/json",
@@ -193,18 +195,37 @@ export default {
       const type = url.searchParams.get("type") || "company-news";
       const finnhubKey = (env.FINNHUB_API_KEY || "").trim();
 
+      // Keep the existing defaults for callers that omit optional parameters.
+      const symbol = url.searchParams.get("symbol") || "AAPL";
+      const ticker = url.searchParams.get("ticker") || "AAPL";
+      const fromDate = url.searchParams.get("from") || "";
+      const toDate = url.searchParams.get("to") || "";
+
+      if (type === "company-news" && (!tickerPattern.test(symbol) || (fromDate && !datePattern.test(fromDate)) || (toDate && !datePattern.test(toDate)))) {
+        return new Response(
+          JSON.stringify({ error: "company-news requires a valid symbol and YYYY-MM-DD from/to dates" }),
+          { status: 400, headers: corsHeaders }
+        );
+      }
+      if (type === "ipo-calendar" && (!datePattern.test(fromDate) || !datePattern.test(toDate))) {
+        return new Response(
+          JSON.stringify({ error: "ipo-calendar requires YYYY-MM-DD from/to dates" }),
+          { status: 400, headers: corsHeaders }
+        );
+      }
+      if (type === "chart" && !tickerPattern.test(ticker)) {
+        return new Response(
+          JSON.stringify({ error: "chart requires a valid ticker" }),
+          { status: 400, headers: corsHeaders }
+        );
+      }
+
       let targetUrl = "";
       if (type === "company-news") {
-        const symbol = url.searchParams.get("symbol") || "AAPL";
-        const fromDate = url.searchParams.get("from") || "";
-        const toDate = url.searchParams.get("to") || "";
         targetUrl = `https://finnhub.io/api/v1/company-news?symbol=${symbol}&from=${fromDate}&to=${toDate}&token=${finnhubKey}`;
       } else if (type === "ipo-calendar") {
-        const fromDate = url.searchParams.get("from") || "";
-        const toDate = url.searchParams.get("to") || "";
         targetUrl = `https://finnhub.io/api/v1/calendar/ipo?from=${fromDate}&to=${toDate}&token=${finnhubKey}`;
       } else if (type === "chart") {
-        const ticker = url.searchParams.get("ticker") || "AAPL";
         targetUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${ticker}`;
       } else {
         return new Response(
@@ -216,7 +237,10 @@ export default {
         );
       }
 
-      const cacheKey = `cache:financial:${type}:${url.searchParams.toString()}`;
+      // Never let the optional URL secret become part of a cache key.
+      const cacheParams = new URLSearchParams(url.searchParams);
+      cacheParams.delete("secret");
+      const cacheKey = `cache:financial:${type}:${cacheParams.toString()}`;
       return cachedFetch(cacheKey, targetUrl, {
         "User-Agent": "Atlas-Decoupled-Proxy/1.0",
       });
