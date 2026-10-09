@@ -29,25 +29,21 @@ export default {
       return new Response(null, { status: 204, headers: corsHeaders });
     }
 
-    // 1. Security Header / Secret Verification
+    // 1. Shared-secret check. Fails closed: with no secret configured, every request
+    // is refused rather than opened to anyone. Header only: a URL secret ends up in logs.
     const secret = (env.ATLAS_PROXY_SECRET || "").trim();
-    if (secret) {
-      const headerSecret = (
-        request.headers.get("X-Atlas-Proxy-Secret") ||
-        request.headers.get("x-atlas-proxy-secret") ||
-        ""
-      ).trim();
-      const paramSecret = (url.searchParams.get("secret") || "").trim();
-      const incomingSecret = headerSecret || paramSecret;
-
-      if (!incomingSecret || incomingSecret !== secret) {
-        return new Response(
-          JSON.stringify({
-            error: "Unauthorized: Invalid or missing X-Atlas-Proxy-Secret header or secret param",
-          }),
-          { status: 401, headers: corsHeaders }
-        );
-      }
+    if (!secret) {
+      return new Response(
+        JSON.stringify({ error: "Proxy secret not configured" }),
+        { status: 500, headers: corsHeaders }
+      );
+    }
+    const incomingSecret = (request.headers.get("X-Atlas-Proxy-Secret") || "").trim();
+    if (incomingSecret !== secret) {
+      return new Response(
+        JSON.stringify({ error: "Unauthorized: invalid or missing X-Atlas-Proxy-Secret header" }),
+        { status: 401, headers: corsHeaders }
+      );
     }
 
     // Helper: KV Cache Wrapper
@@ -200,6 +196,11 @@ export default {
       const ticker = url.searchParams.get("ticker") || "AAPL";
       const fromDate = url.searchParams.get("from") || "";
       const toDate = url.searchParams.get("to") || "";
+      // Optional daily-close history for chart; omitted keeps Yahoo's default window.
+      const range = url.searchParams.get("range") || "";
+      const chartRanges = ["5d", "1mo", "3mo"];
+      // Index tickers such as ^GSPC start with a caret.
+      const chartTickerPattern = /^\^?[A-Za-z0-9._-]{1,16}$/;
 
       if (type === "company-news" && (!tickerPattern.test(symbol) || (fromDate && !datePattern.test(fromDate)) || (toDate && !datePattern.test(toDate)))) {
         return new Response(
@@ -213,9 +214,9 @@ export default {
           { status: 400, headers: corsHeaders }
         );
       }
-      if (type === "chart" && !tickerPattern.test(ticker)) {
+      if (type === "chart" && (!chartTickerPattern.test(ticker) || (range && !chartRanges.includes(range)))) {
         return new Response(
-          JSON.stringify({ error: "chart requires a valid ticker" }),
+          JSON.stringify({ error: "chart requires a valid ticker and, if given, range 5d, 1mo or 3mo" }),
           { status: 400, headers: corsHeaders }
         );
       }
@@ -225,19 +226,22 @@ export default {
         targetUrl = `https://finnhub.io/api/v1/company-news?symbol=${symbol}&from=${fromDate}&to=${toDate}&token=${finnhubKey}`;
       } else if (type === "ipo-calendar") {
         targetUrl = `https://finnhub.io/api/v1/calendar/ipo?from=${fromDate}&to=${toDate}&token=${finnhubKey}`;
+      } else if (type === "market-news") {
+        targetUrl = `https://finnhub.io/api/v1/news?category=general&token=${finnhubKey}`;
       } else if (type === "chart") {
-        targetUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${ticker}`;
+        targetUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}`;
+        if (range) targetUrl += `?range=${range}&interval=1d`;
       } else {
         return new Response(
           JSON.stringify({
             error: "Invalid financial-digest type",
-            supported_types: ["company-news", "ipo-calendar", "chart"],
+            supported_types: ["company-news", "ipo-calendar", "market-news", "chart"],
           }),
           { status: 400, headers: corsHeaders }
         );
       }
 
-      // Never let the optional URL secret become part of a cache key.
+      // Never let a stray URL secret become part of a cache key.
       const cacheParams = new URLSearchParams(url.searchParams);
       cacheParams.delete("secret");
       const cacheKey = `cache:financial:${type}:${cacheParams.toString()}`;
