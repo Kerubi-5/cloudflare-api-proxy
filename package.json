@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "test": "esbuild src/index.ts --bundle --format=esm --platform=neutral --log-level=warning --outfile=dist/test-worker.mjs && node test/chart-range.test.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20240806.0",

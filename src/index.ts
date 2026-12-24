@@ -197,8 +197,9 @@ export default {
       const fromDate = url.searchParams.get("from") || "";
       const toDate = url.searchParams.get("to") || "";
       // Optional daily-close history for chart; omitted keeps Yahoo's default window.
+      // "all" is every daily close Yahoo has (from 1970): Yahoo's own range=max sends monthly bars.
       const range = url.searchParams.get("range") || "";
-      const chartRanges = ["5d", "1mo", "3mo"];
+      const chartRanges = ["5d", "1mo", "3mo", "all"];
       // Index tickers such as ^GSPC start with a caret.
       const chartTickerPattern = /^\^?[A-Za-z0-9._-]{1,16}$/;
 
@@ -216,7 +217,7 @@ export default {
       }
       if (type === "chart" && (!chartTickerPattern.test(ticker) || (range && !chartRanges.includes(range)))) {
         return new Response(
-          JSON.stringify({ error: "chart requires a valid ticker and, if given, range 5d, 1mo or 3mo" }),
+          JSON.stringify({ error: "chart requires a valid ticker and, if given, range 5d, 1mo, 3mo or all" }),
           { status: 400, headers: corsHeaders }
         );
       }
@@ -230,7 +231,8 @@ export default {
         targetUrl = `https://finnhub.io/api/v1/news?category=general&token=${finnhubKey}`;
       } else if (type === "chart") {
         targetUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}`;
-        if (range) targetUrl += `?range=${range}&interval=1d`;
+        if (range === "all") targetUrl += `?period1=0&period2=${Math.floor(Date.now() / 1000)}&interval=1d`;
+        else if (range) targetUrl += `?range=${range}&interval=1d`;
       } else {
         return new Response(
           JSON.stringify({
